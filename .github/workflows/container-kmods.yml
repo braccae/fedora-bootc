@@ -1,0 +1,133 @@
+name: Kmods Container
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "kmods.Containerfile"
+      - "kmods-bundle.Containerfile"
+      - "build/scripts/build-zfs.sh"
+      - ".github/workflows/container-kmods.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: fedora-kmods
+
+jobs:
+  build:
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: bazzite
+            arch: amd64
+            base_image: ghcr.io/ublue-os/bazzite:stable-45
+            runner: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build Kmods
+        uses: redhat-actions/buildah-build@fe349219661724c38ee6c7c550cf888f5516b32e # v2
+        id: build
+        env:
+          LOCALMOK: ${{ secrets.LOCALMOK }}
+        with:
+          context: .
+          containerfiles: ./kmods.Containerfile
+          image: kmods-${{ matrix.variant }}-${{ matrix.arch }}
+          tags: build
+          extra-args: |
+            --secret id=LOCALMOK,env=LOCALMOK
+            --build-arg BASE_IMAGE=${{ matrix.base_image }}
+
+      - name: Extract RPMs from built image
+        run: |
+          mkdir -p rpms
+          buildah unshare sh -c '
+            CONTAINER=$(buildah from kmods-${{ matrix.variant }}-${{ matrix.arch }}:build)
+            MOUNT=$(buildah mount "$CONTAINER")
+            cp -r "$MOUNT/zfs/"* rpms/
+            buildah umount "$CONTAINER"
+            buildah rm "$CONTAINER"
+          '
+          echo "Extracted RPMs for ${{ matrix.variant }} (${{ matrix.arch }}):"
+          ls -la rpms/
+
+      - name: Upload RPMs artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: zfs-rpms-${{ matrix.variant }}-${{ matrix.arch }}
+          path: rpms/
+          retention-days: 1
+
+  bundle:
+    runs-on: ubuntu-24.04
+    needs: build
+    if: always() && !cancelled()
+    permissions:
+      contents: read
+      packages: write
+      actions: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Bazzite RPMs (amd64)
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: zfs-rpms-bazzite-amd64
+          path: zfs/bazzite/amd64/
+
+      - name: Verify bundle contents
+        run: |
+          mkdir -p zfs/bazzite/amd64
+          echo "=== Bundle contents ==="
+          find zfs/ -type f | sort
+          echo ""
+          echo "=== Kernel versions ==="
+          find zfs/ -name "kernel-version.txt" -exec sh -c 'echo "{}: $(cat {})"' \;
+
+      - name: Login to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: redhat-actions/podman-login@50c2d9a331bb67c8fdab99b86455fad05e2e3252 # v2.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build Bundle Image
+        uses: redhat-actions/buildah-build@fe349219661724c38ee6c7c550cf888f5516b32e # v2
+        id: build-bundle
+        with:
+          context: .
+          containerfiles: ./kmods-bundle.Containerfile
+          image: ${{ env.IMAGE_NAME }}
+          tags: latest
+
+      - name: Push To Registry
+        if: github.event_name != 'pull_request'
+        uses: redhat-actions/push-to-registry@8574edeb4472e7345a0730cd12948183718000d3 # v2
+        id: push
+        with:
+          image: ${{ steps.build-bundle.outputs.image }}
+          tags: ${{ steps.build-bundle.outputs.tags }}
+          registry: ${{ env.REGISTRY }}/${{ github.repository_owner }}
+
+      - name: Trigger downstream builds
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "Triggering downstream container builds..."
+          gh workflow run container-workstation.yml -R ${{ github.repository }} --ref ${{ github.ref_name }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
