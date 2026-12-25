@@ -368,6 +368,15 @@ install-zfs-kmods rpms_dir="/tmp/rpms" label="image":
 install-anaconda:
     #!/usr/bin/env bash
     set -euo pipefail
+    # Bazzite disables fedora-cisco-openh264 and ships negativo17's openh264,
+    # but anaconda-webui -> firefox requires mozilla-openh264, which needs the
+    # matching openh264 from fedora-cisco-openh264. Replace it first so the
+    # main transaction can resolve without a broad --allowerasing.
+    dnf install -y \
+        --enablerepo=fedora-cisco-openh264 \
+        --allowerasing \
+        openh264 \
+        mozilla-openh264
     dnf install -y \
         anaconda \
         anaconda-install-env-deps \
