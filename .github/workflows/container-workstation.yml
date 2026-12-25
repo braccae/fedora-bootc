@@ -7,6 +7,7 @@ on:
       - "workstation.Containerfile"
       - "rootfs/workstation/**"
       - "rootfs/btrfs_config/**"
+      - "acpi/**"
       - "repos/**"
       - "build/justfile"
       - ".github/workflows/container-workstation.yml"

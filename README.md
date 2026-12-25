@@ -22,6 +22,13 @@ The Bazzite ZFS kernel modules are built by `.github/workflows/container-kmods.y
 and published as `ghcr.io/braccae/fedora-kmods:latest`. The workstation image
 consumes `/zfs/bazzite/${TARGETARCH}` from that image via `install-zfs-kmods`.
 
+## ThinkPad E14 Gen 6 touchscreen
+
+The x86_64 images compile `acpi/SSDT-TOUCH.dsl` with `iasl` at build time and
+embed `/usr/lib/dracut/acpi-tables/SSDT-TOUCH.aml` in the early initramfs via
+the dracut drop-in `acpi/50-acpi-touchscreen.conf`. The SSDT only activates for
+the G2Touch panel (`2A94:A846`) and is skipped on other architectures.
+
 ## Local builds
 
 ```bash

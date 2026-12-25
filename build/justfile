@@ -234,7 +234,9 @@ rebuild-initramfs:
     trap cleanup EXIT
 
     KVER="$(just -f "{{justfile()}}" get-active-kernel)"
-    dracut -f --kver "$KVER"
+    # bootc boots /usr/lib/modules/$KVER/initramfs.img, while dracut defaults
+    # to /boot/initramfs-$KVER.img when that base-image file exists.
+    dracut -f --kver "$KVER" "/usr/lib/modules/${KVER}/initramfs.img"
 
 # ==============================================================================
 # 2. Repository Setup
@@ -319,6 +321,43 @@ install-cloudflare-warp enable="false":
             exit 1
             ;;
     esac
+
+# Compile and install the ThinkPad E14 Gen 6 touchscreen ACPI SSDT (x86_64 only)
+[group('workstation-bazzite')]
+install-touchscreen-ssdt src_dir="/tmp/acpi" target_arch="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    SRC_DIR="{{src_dir}}"
+    ARCH="{{target_arch}}"
+    if [ -z "$ARCH" ]; then
+        ARCH="$(uname -m)"
+    fi
+    case "$ARCH" in
+        amd64|x86_64) ;;
+        *)
+            echo "Skipping ThinkPad touchscreen ACPI SSDT on ${ARCH}"
+            exit 0
+            ;;
+    esac
+
+    if ! grep -q '^CONFIG_ACPI_TABLE_UPGRADE=y$' /usr/lib/modules/*/config; then
+        echo "ERROR: active kernel lacks CONFIG_ACPI_TABLE_UPGRADE=y" >&2
+        exit 1
+    fi
+
+    dnf install -y acpica-tools
+    mkdir -p /usr/lib/dracut/acpi-tables
+    iasl -p /usr/lib/dracut/acpi-tables/SSDT-TOUCH "${SRC_DIR}/SSDT-TOUCH.dsl"
+    test -s /usr/lib/dracut/acpi-tables/SSDT-TOUCH.aml
+    install -Dm0644 "${SRC_DIR}/50-acpi-touchscreen.conf" \
+        /usr/lib/dracut/dracut.conf.d/50-acpi-touchscreen.conf
+    # acpica-tools is build-time only; keep the runtime image clean.
+    dnf remove -y acpica-tools
+
+    just -f "{{justfile()}}" rebuild-initramfs
+
+    cpio -it < /usr/lib/modules/*/initramfs.img | grep -Fx 'kernel/firmware/acpi/SSDT-TOUCH.aml'
 
 # Install prebuilt ZFS kmod RPMs if they match the active kernel, run depmod, and rebuild initramfs
 [group('workstation-bazzite')]
