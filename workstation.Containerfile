@@ -37,6 +37,14 @@ RUN --mount=type=bind,source=build/justfile,target=/tmp/build.justfile \
 COPY rootfs/btrfs_config/ /
 COPY rootfs/workstation/ /
 
+# --- ThinkPad E14 Gen 6 touchscreen ACPI SSDT (x86_64 only) ------------------
+# Compile the G2Touch SSDT with iasl and embed it in the early initramfs via
+# dracut's ACPI table override support (recipe verifies the cpio entry).
+RUN --mount=type=bind,source=build/justfile,target=/tmp/build.justfile \
+    --mount=type=bind,source=acpi,target=/tmp/acpi \
+    just -f /tmp/build.justfile install-touchscreen-ssdt /tmp/acpi "${TARGETARCH}" && \
+    just -f /tmp/build.justfile cleanup-dnf
+
 # --- Final service enablement & bootc lint ----------------------------------
 RUN systemctl enable tailscaled && \
     bootc container lint

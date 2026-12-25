@@ -6,6 +6,7 @@ on:
     paths:
       - "installer.Containerfile"
       - "build/justfile"
+      - "acpi/**"
       - ".github/workflows/container-installer.yml"
       - ".github/workflows/_reusable-container-build.yml"
   workflow_dispatch:
