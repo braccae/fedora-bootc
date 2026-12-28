@@ -398,6 +398,122 @@ install-zfs-kmods rpms_dir="/tmp/rpms" label="image":
 
     just -f "{{justfile()}}" rebuild-initramfs
 
+# Install OpenBao RPM, mask server unit, and install host agent assets from alma-bootc
+[group('workstation-bazzite')]
+install-openbao alma_common="/tmp/alma-common":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    ALMA_COMMON="{{alma_common}}"
+    if [ ! -d "${ALMA_COMMON}" ]; then
+        echo "ERROR: alma-bootc rootfs/common directory not found at ${ALMA_COMMON}" >&2
+        exit 1
+    fi
+
+    dnf install -y openbao ca-certificates
+
+    # Workstation is a PKI client, not an OpenBao server. Mask the packaged
+    # server unit so it can never be started accidentally.
+    systemctl disable openbao.service 2>/dev/null || true
+    systemctl mask openbao.service
+
+    # The openbao RPM owns /var/lib/openbao as 0700 openbao:openbao for the
+    # server. Agents need to traverse to per-instance state directories while
+    # keeping each instance's staging area private.
+    chown root:root /var/lib/openbao
+    chmod 0711 /var/lib/openbao
+
+    # Seed a container-labelled copy of the public CA trust tree. The boot
+    # sync service refreshes it whenever update-ca-trust changes host trust.
+    install -d -m 0755 /var/lib/openbao/container-trust
+    cp -a /etc/pki/ca-trust/extracted/. /var/lib/openbao/container-trust/
+    chmod -R a+rX /var/lib/openbao/container-trust
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+        chcon -R -t container_file_t /var/lib/openbao/container-trust
+    fi
+
+    # Install OpenBao host agent executables, templates, units, and drop-ins
+    # from submodules/alma-bootc/rootfs/common/.
+    for bin in openbao-enroll-host openbao-unenroll-host openbao-agent-status; do
+        install -Dm0755 "${ALMA_COMMON}/usr/sbin/${bin}" "/usr/sbin/${bin}"
+    done
+
+    for helper in agent-prepare check-enrolled check-staged host-identity install-cert sync-container-trust; do
+        install -Dm0755 "${ALMA_COMMON}/usr/libexec/openbao/${helper}" "/usr/libexec/openbao/${helper}"
+    done
+
+    install -Dm0644 "${ALMA_COMMON}/usr/share/openbao-agent/host-agent.hcl.in" \
+        /usr/share/openbao-agent/host-agent.hcl.in
+    for example in host-install.conf service-agent.hcl service-install.conf; do
+        install -Dm0644 "${ALMA_COMMON}/usr/share/openbao-agent/examples/${example}" \
+            "/usr/share/openbao-agent/examples/${example}"
+    done
+
+    for unit in \
+        openbao-agent@.service \
+        openbao-cert-install@.service \
+        openbao-cert-install@.path \
+        openbao-host-identity.service \
+        openbao-container-trust.service \
+        openbao-container-trust.path; do
+        install -Dm0644 "${ALMA_COMMON}/usr/lib/systemd/system/${unit}" \
+            "/usr/lib/systemd/system/${unit}"
+    done
+
+    install -Dm0644 "${ALMA_COMMON}/usr/lib/tmpfiles.d/openbao-agent.conf" \
+        /usr/lib/tmpfiles.d/openbao-agent.conf
+    install -Dm0644 "${ALMA_COMMON}/usr/lib/sysusers.d/openbao-agent.conf" \
+        /usr/lib/sysusers.d/openbao-agent.conf
+    install -Dm0755 "${ALMA_COMMON}/etc/NetworkManager/dispatcher.d/90-openbao-host-identity" \
+        /etc/NetworkManager/dispatcher.d/90-openbao-host-identity
+    install -Dm0644 "${ALMA_COMMON}/etc/containers/containers.conf.d/15-ca-trust.conf" \
+        /etc/containers/containers.conf.d/15-ca-trust.conf
+
+    # Materialize openbao-agent-host user/group at build time for bootc lint.
+    systemd-sysusers /usr/lib/sysusers.d/openbao-agent.conf
+
+# Download, verify, and install vexxhost/certssh SSH agent binary
+[group('workstation-bazzite')]
+install-certssh target_arch="" version="0.9.0":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    VERSION="{{version}}"
+    ARCH="{{target_arch}}"
+    if [ -z "$ARCH" ]; then
+        ARCH="$(uname -m)"
+    fi
+    case "$ARCH" in
+        amd64|x86_64) ARCH="amd64" ;;
+        arm64|aarch64) ARCH="arm64" ;;
+        *)
+            echo "ERROR: Unsupported architecture for certssh: ${ARCH}" >&2
+            exit 1
+            ;;
+    esac
+
+    ARCHIVE="certssh_${VERSION}_linux_${ARCH}.tar.gz"
+    BASE_URL="https://github.com/vexxhost/certssh/releases/download/v${VERSION}"
+
+    TMPDIR="$(mktemp -d)"
+    trap 'rm -rf "$TMPDIR"' EXIT
+
+    echo "==> Downloading certssh v${VERSION} (${ARCH})..."
+    curl -fsSL -o "${TMPDIR}/${ARCHIVE}" "${BASE_URL}/${ARCHIVE}"
+    curl -fsSL -o "${TMPDIR}/checksums.txt" "${BASE_URL}/checksums.txt"
+
+    echo "==> Verifying SHA256 checksum for ${ARCHIVE}..."
+    EXPECTED_LINE="$(grep -F "  ${ARCHIVE}" "${TMPDIR}/checksums.txt" || true)"
+    if [ -z "$EXPECTED_LINE" ]; then
+        echo "ERROR: ${ARCHIVE} not found in checksums.txt" >&2
+        exit 1
+    fi
+    (cd "${TMPDIR}" && printf '%s\n' "${EXPECTED_LINE}" | sha256sum -c -)
+
+    tar -xzf "${TMPDIR}/${ARCHIVE}" -C "${TMPDIR}" certssh
+    install -Dm0755 "${TMPDIR}/certssh" /usr/bin/certssh
+    echo "==> Installed /usr/bin/certssh (v${VERSION}, ${ARCH})"
+
 # ==============================================================================
 # 4. Installer Task Groups
 # ==============================================================================

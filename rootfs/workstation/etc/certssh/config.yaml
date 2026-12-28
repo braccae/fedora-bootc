@@ -1,0 +1,19 @@
+current: openbao.homelabb.cc
+contexts:
+  openbao.homelabb.cc:
+    backend: openbao
+    address: https://openbao.homelabb.cc
+    login:
+      human:
+        method: oidc
+        mount: oidc
+    ca:
+      user: ssh-client-signer
+    roles:
+      human: homelab-user
+agent:
+  # Forward unmatched keys to Bitwarden Desktop's SSH agent socket.
+  # Users using Flatpak Bitwarden or KDE ssh-agent can symlink this path
+  # or override via `systemctl --user edit certssh-agent.service` (-upstream).
+  upstream: ~/.bitwarden-ssh-agent.sock
+  offer_upstream_on_match: false

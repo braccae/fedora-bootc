@@ -1,0 +1,10 @@
+[Unit]
+Description=certssh SSH agent
+Documentation=https://github.com/vexxhost/certssh
+
+[Service]
+ExecStart=/usr/bin/certssh agent -managed-service
+Restart=always
+
+[Install]
+WantedBy=default.target
