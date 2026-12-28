@@ -7,6 +7,8 @@ on:
       - "workstation.Containerfile"
       - "rootfs/workstation/**"
       - "rootfs/btrfs_config/**"
+      - "submodules/alma-bootc"
+      - ".gitmodules"
       - "acpi/**"
       - "repos/**"
       - "build/justfile"

@@ -1,0 +1,18 @@
+current: openbao.homelabb.cc
+contexts:
+  openbao.homelabb.cc:
+    backend: openbao
+    address: https://openbao.homelabb.cc
+    login:
+      human:
+        method: oidc
+        mount: oidc
+    ca:
+      user: ssh-client-signer
+    roles:
+      human: homelab-user
+agent:
+  # Keep agent.upstream unset here so KeePassXC can add keys directly into
+  # certssh (via SSH_AUTH_SOCK) and users remain free to configure an upstream
+  # agent in ~/.config/certssh/config.yaml if needed.
+  offer_upstream_on_match: false

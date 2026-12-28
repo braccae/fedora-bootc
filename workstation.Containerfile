@@ -24,6 +24,13 @@ RUN --mount=type=bind,source=build/justfile,target=/tmp/build.justfile \
     just -f /tmp/build.justfile install-cloudflare-warp false && \
     just -f /tmp/build.justfile cleanup-dnf
 
+# --- OpenBao host agent & certssh SSH agent ---------------------------------
+RUN --mount=type=bind,source=build/justfile,target=/tmp/build.justfile \
+    --mount=type=bind,source=submodules/alma-bootc/rootfs/common,target=/tmp/alma-common \
+    just -f /tmp/build.justfile install-openbao /tmp/alma-common && \
+    just -f /tmp/build.justfile install-certssh "${TARGETARCH}" && \
+    just -f /tmp/build.justfile cleanup-dnf
+
 # --- ZFS kernel modules & initramfs -----------------------------------------
 # Bind-mount the prebuilt kmods tree so RPMs are never copied into a layer.
 # install-zfs-kmods runs depmod and rebuild-initramfs only when the kmods match
@@ -46,7 +53,15 @@ RUN --mount=type=bind,source=build/justfile,target=/tmp/build.justfile \
     just -f /tmp/build.justfile cleanup-dnf
 
 # --- Final service enablement & bootc lint ----------------------------------
-RUN systemctl enable tailscaled && \
+RUN chmod 0755 /etc/certssh && \
+    chmod 0644 /etc/certssh/config.yaml && \
+    systemctl enable tailscaled \
+        openbao-container-trust.service \
+        openbao-container-trust.path \
+        openbao-host-identity.service \
+        openbao-agent@host.service \
+        openbao-cert-install@host.path && \
+    systemctl --global enable certssh-agent.service && \
     bootc container lint
 
 ENTRYPOINT [ "/sbin/init" ]
