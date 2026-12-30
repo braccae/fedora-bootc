@@ -54,7 +54,7 @@ RUN --mount=type=bind,source=build/justfile,target=/tmp/build.justfile \
 
 # --- Final service enablement & bootc lint ----------------------------------
 RUN chmod 0755 /etc/certssh && \
-    chmod 0644 /etc/certssh/config.yaml && \
+    chmod 0644 /etc/certssh/config.yaml /etc/certssh/profiles.yaml && \
     systemctl enable tailscaled \
         openbao-container-trust.service \
         openbao-container-trust.path \

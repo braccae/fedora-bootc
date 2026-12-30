@@ -9,8 +9,14 @@ contexts:
         mount: oidc
     ca:
       user: ssh-client-signer
+      # OpenBao has no ssh-host-signer/ mount; "-" disables host CA lookups
+      # so certssh-agent does not log a 403 warning on startup.
+      host: "-"
     roles:
       human: homelab-user
+    profiles:
+      source: file
+      path: /etc/certssh/profiles.yaml
 agent:
   # Keep agent.upstream unset here so KeePassXC can add keys directly into
   # certssh (via SSH_AUTH_SOCK) and users remain free to configure an upstream
