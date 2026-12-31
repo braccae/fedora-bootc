@@ -52,9 +52,11 @@ RUN --mount=type=bind,source=build/justfile,target=/tmp/build.justfile \
     just -f /tmp/build.justfile install-touchscreen-ssdt /tmp/acpi "${TARGETARCH}" && \
     just -f /tmp/build.justfile cleanup-dnf
 
-# --- Final service enablement & bootc lint ----------------------------------
+# --- Final service enablement, hwdb rebuild & bootc lint ---------------------
 RUN chmod 0755 /etc/certssh && \
     chmod 0644 /etc/certssh/config.yaml && \
+    rm -f /etc/udev/hwdb.bin && \
+    systemd-hwdb --usr --strict update && \
     systemctl enable tailscaled \
         openbao-container-trust.service \
         openbao-container-trust.path \
