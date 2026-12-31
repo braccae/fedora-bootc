@@ -526,21 +526,25 @@ install-firewalld-rest target_arch="":
     echo "==> Verifying SHA256 checksum..."
     echo "${SHA256}  ${TMPDIR}/firewalld-dbus-rest" | sha256sum -c -
 
-    # Bazzite ships /usr/local as a dangling symlink to ../var/usrlocal, so
-    # `install -d /usr/local/bin` fails with "File exists". Resolve the symlink
-    # target before creating the directory, while installing at the
-    # documented /usr/local/bin path.
-    LOCAL_BIN="$(readlink -m /usr/local)/bin"
-    install -d -m 0755 "${LOCAL_BIN}"
-    install -m 0755 "${TMPDIR}/firewalld-dbus-rest" "${LOCAL_BIN}/firewalld-dbus-rest"
-    restorecon /usr/local/bin/firewalld-dbus-rest 2>/dev/null || true
+    # Install into the immutable /usr tree. Bazzite's /usr/local is a dangling
+    # symlink into mutable /var/usrlocal, so never install there.
+    BIN_PATH="/usr/bin/firewalld-dbus-rest"
+    install -d -m 0755 /usr/bin
+    install -m 0755 "${TMPDIR}/firewalld-dbus-rest" "${BIN_PATH}"
+    restorecon "${BIN_PATH}" 2>/dev/null || true
+
+    # Point the vendored Alma unit at the /usr/bin path.
+    UNIT="/usr/lib/systemd/system/firewalld-dbus-rest.service"
+    if [ -f "${UNIT}" ]; then
+        sed -i 's|/usr/local/bin/firewalld-dbus-rest|/usr/bin/firewalld-dbus-rest|g' "${UNIT}"
+    fi
 
     # Prove the binary runs when building natively (CI builds each arch on its
     # own runner; cross-arch builds without binfmt can still package).
     if [ "$(uname -m)" = "${ASSET_ARCH}" ]; then
-        /usr/local/bin/firewalld-dbus-rest --version
+        "${BIN_PATH}" --version
     fi
-    echo "==> Installed /usr/local/bin/firewalld-dbus-rest (v${VERSION}, ${ASSET_ARCH})"
+    echo "==> Installed ${BIN_PATH} (v${VERSION}, ${ASSET_ARCH})"
 
 # Download, verify, and install vexxhost/certssh SSH agent binary
 [group('workstation-bazzite')]

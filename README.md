@@ -39,14 +39,14 @@ installs the OpenBao agent helpers plus the `firewalld-rest` service template,
 install template, enrollment command, sysusers entry, Polkit rule, and unit.
 `install-firewalld-rest` installs `firewalld` and the pinned
 [braccae/firewalld-rest](https://github.com/braccae/firewalld-rest) `v0.1.0`
-release binary at `/usr/local/bin/firewalld-dbus-rest` (SHA256-verified for
-`x86_64`/`aarch64`).
+release binary at `/usr/bin/firewalld-dbus-rest` (SHA256-verified for
+`x86_64`/`aarch64`) and updates the vendored unit's `ExecStart` to that path.
 
 Image-side files:
 
 | Path | Purpose |
 | :--- | :--- |
-| `/usr/local/bin/firewalld-dbus-rest` | Static daemon binary, `0755` |
+| `/usr/bin/firewalld-dbus-rest` | Static daemon binary, `0755` |
 | `/usr/lib/systemd/system/firewalld-dbus-rest.service` | Hardened daemon unit listening on `0.0.0.0:8443` with mTLS |
 | `/usr/lib/sysusers.d/firewalld-rest.conf` | `fwrest` service account (UID/GID `2150`) |
 | `/usr/lib/sysusers.d/openbao-agent.conf` | `openbao-agent-host` and `openbao-agent-firewalld-rest` |
@@ -124,19 +124,18 @@ certificate, key, and client CA). Inspect with
   rootless build container selinuxfs is not exposed (`getenforce` reports
   `Disabled`), so the recipe's `restorecon` is best-effort and does not relabel
   build-time layers; OSTree applies labels on deployment. The policy file
-  contexts (`matchpathcon`) resolve `/usr/local/bin/firewalld-dbus-rest` and
+  contexts (`matchpathcon`) resolve `/usr/bin/firewalld-dbus-rest` and
   `/usr/sbin/openbao-enroll-firewalld-rest` to `bin_t`, and
   `firewalld-dbus-rest.service` to `firewalld_unit_file_t`, so no custom SELinux
   policy module is required.
-- **`/usr/local` layout and lint**: on Bazzite `/usr/local` is a dangling
-  symlink to `../var/usrlocal` (`/var/usrlocal` is created by systemd tmpfiles).
-  The recipe resolves the symlink before `install -d` and writes the binary at
-  the documented `/usr/local/bin/firewalld-dbus-rest` path, which physically
-  resides at `/var/usrlocal/bin/firewalld-dbus-rest`. Because of that `/var`
-  location, `bootc container lint` lists `var/usrlocal/bin/firewalld-dbus-rest`
-  in its `var-tmpfiles` warning alongside the pre-existing `openbao`
-  container-trust and cloudflare-warp `/var` entries. Lint still passes
-  (`Checks passed: 11`, `Checks skipped: 1`, `Warnings: 3`, exit 0).
+- **`/usr/local` layout**: on Bazzite `/usr/local` is a dangling symlink to
+  `../var/usrlocal` (`/var/usrlocal` is created by systemd tmpfiles). Writing
+  `/usr/local/bin/firewalld-dbus-rest` would therefore land in persistent,
+  mutable `/var` state. `install-firewalld-rest` installs
+  `/usr/bin/firewalld-dbus-rest` and rewrites the vendored Alma unit's
+  `ExecStart` from `/usr/local/bin/` to `/usr/bin/`. The binary is therefore in
+  the immutable `/usr` tree, and `bootc container lint` does not list it in the
+  `var-tmpfiles` warning.
 - **Policy difference from Alma**: the Polkit rule and daemon arguments are
   copied verbatim from alma-bootc, but Fedora's firewalld uses
   `/usr/share/polkit-1/rules.d` for vendor rules (same path) and ships the
