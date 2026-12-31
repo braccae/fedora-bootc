@@ -14,9 +14,6 @@ contexts:
       host: "-"
     roles:
       human: homelab-user
-    profiles:
-      source: file
-      path: /etc/certssh/profiles.yaml
 agent:
   # Keep agent.upstream unset here so KeePassXC can add keys directly into
   # certssh (via SSH_AUTH_SOCK) and users remain free to configure an upstream
