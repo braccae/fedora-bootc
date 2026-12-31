@@ -432,9 +432,10 @@ install-openbao alma_common="/tmp/alma-common":
         chcon -R -t container_file_t /var/lib/openbao/container-trust
     fi
 
-    # Install OpenBao host agent executables, templates, units, and drop-ins
-    # from submodules/alma-bootc/rootfs/common/.
-    for bin in openbao-enroll-host openbao-unenroll-host openbao-agent-status; do
+    # Install OpenBao host agent and built-in firewalld-rest service instance
+    # executables, templates, units, and drop-ins from
+    # submodules/alma-bootc/rootfs/common/.
+    for bin in openbao-enroll-host openbao-unenroll-host openbao-agent-status openbao-enroll-firewalld-rest; do
         install -Dm0755 "${ALMA_COMMON}/usr/sbin/${bin}" "/usr/sbin/${bin}"
     done
 
@@ -444,6 +445,10 @@ install-openbao alma_common="/tmp/alma-common":
 
     install -Dm0644 "${ALMA_COMMON}/usr/share/openbao-agent/host-agent.hcl.in" \
         /usr/share/openbao-agent/host-agent.hcl.in
+    for template in firewalld-rest-agent.hcl.in firewalld-rest-install.conf.in; do
+        install -Dm0644 "${ALMA_COMMON}/usr/share/openbao-agent/${template}" \
+            "/usr/share/openbao-agent/${template}"
+    done
     for example in host-install.conf service-agent.hcl service-install.conf; do
         install -Dm0644 "${ALMA_COMMON}/usr/share/openbao-agent/examples/${example}" \
             "/usr/share/openbao-agent/examples/${example}"
@@ -455,7 +460,8 @@ install-openbao alma_common="/tmp/alma-common":
         openbao-cert-install@.path \
         openbao-host-identity.service \
         openbao-container-trust.service \
-        openbao-container-trust.path; do
+        openbao-container-trust.path \
+        firewalld-dbus-rest.service; do
         install -Dm0644 "${ALMA_COMMON}/usr/lib/systemd/system/${unit}" \
             "/usr/lib/systemd/system/${unit}"
     done
@@ -464,13 +470,77 @@ install-openbao alma_common="/tmp/alma-common":
         /usr/lib/tmpfiles.d/openbao-agent.conf
     install -Dm0644 "${ALMA_COMMON}/usr/lib/sysusers.d/openbao-agent.conf" \
         /usr/lib/sysusers.d/openbao-agent.conf
+    install -Dm0644 "${ALMA_COMMON}/usr/lib/sysusers.d/firewalld-rest.conf" \
+        /usr/lib/sysusers.d/firewalld-rest.conf
+    install -Dm0644 "${ALMA_COMMON}/usr/share/polkit-1/rules.d/50-fwrest-firewalld.rules" \
+        /usr/share/polkit-1/rules.d/50-fwrest-firewalld.rules
     install -Dm0755 "${ALMA_COMMON}/etc/NetworkManager/dispatcher.d/90-openbao-host-identity" \
         /etc/NetworkManager/dispatcher.d/90-openbao-host-identity
     install -Dm0644 "${ALMA_COMMON}/etc/containers/containers.conf.d/15-ca-trust.conf" \
         /etc/containers/containers.conf.d/15-ca-trust.conf
 
-    # Materialize openbao-agent-host user/group at build time for bootc lint.
-    systemd-sysusers /usr/lib/sysusers.d/openbao-agent.conf
+    # Materialize the OpenBao host/firewalld-rest users and firewalld-rest
+    # service account at build time for bootc container lint.
+    systemd-sysusers /usr/lib/sysusers.d/openbao-agent.conf \
+        /usr/lib/sysusers.d/firewalld-rest.conf
+
+# Install firewalld and the pinned firewalld-dbus-rest release binary for the target arch
+[group('workstation-bazzite')]
+install-firewalld-rest target_arch="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    # Pinned release: braccae/firewalld-rest v0.1.0. The checksums are the
+    # release SHA256SUMS values for the static Linux binaries.
+    VERSION="0.1.0"
+    ARCH="{{target_arch}}"
+    if [ -z "$ARCH" ]; then
+        ARCH="$(uname -m)"
+    fi
+    case "$ARCH" in
+        amd64|x86_64)
+            ASSET_ARCH="x86_64"
+            SHA256="2b0cdf5c3d35f234901c7a464cefdb657129a353e662c624af8d2be90a172c99"
+            ;;
+        arm64|aarch64)
+            ASSET_ARCH="aarch64"
+            SHA256="a20bccbfc6a9e51494ffab25929c5f800a482ba082669f251fa3224e3f75b837"
+            ;;
+        *)
+            echo "ERROR: unsupported TARGETARCH for firewalld-dbus-rest: ${ARCH}" >&2
+            exit 1
+            ;;
+    esac
+
+    # Bazzite/Fedora base images may lack firewalld; install it so the daemon,
+    # polkit rule, and firewalld.service enablement have a working backend.
+    dnf install -y firewalld
+
+    URL="https://github.com/braccae/firewalld-rest/releases/download/v${VERSION}/firewalld-dbus-rest-linux-${ASSET_ARCH}"
+    TMPDIR="$(mktemp -d)"
+    trap 'rm -rf "$TMPDIR"' EXIT
+
+    echo "==> Downloading firewalld-dbus-rest v${VERSION} (${ASSET_ARCH})..."
+    curl -fsSL --retry 3 --retry-delay 2 "${URL}" -o "${TMPDIR}/firewalld-dbus-rest"
+
+    echo "==> Verifying SHA256 checksum..."
+    echo "${SHA256}  ${TMPDIR}/firewalld-dbus-rest" | sha256sum -c -
+
+    # Bazzite ships /usr/local as a dangling symlink to ../var/usrlocal, so
+    # `install -d /usr/local/bin` fails with "File exists". Resolve the symlink
+    # target before creating the directory, while installing at the
+    # documented /usr/local/bin path.
+    LOCAL_BIN="$(readlink -m /usr/local)/bin"
+    install -d -m 0755 "${LOCAL_BIN}"
+    install -m 0755 "${TMPDIR}/firewalld-dbus-rest" "${LOCAL_BIN}/firewalld-dbus-rest"
+    restorecon /usr/local/bin/firewalld-dbus-rest 2>/dev/null || true
+
+    # Prove the binary runs when building natively (CI builds each arch on its
+    # own runner; cross-arch builds without binfmt can still package).
+    if [ "$(uname -m)" = "${ASSET_ARCH}" ]; then
+        /usr/local/bin/firewalld-dbus-rest --version
+    fi
+    echo "==> Installed /usr/local/bin/firewalld-dbus-rest (v${VERSION}, ${ASSET_ARCH})"
 
 # Download, verify, and install vexxhost/certssh SSH agent binary
 [group('workstation-bazzite')]
