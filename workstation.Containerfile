@@ -24,10 +24,11 @@ RUN --mount=type=bind,source=build/justfile,target=/tmp/build.justfile \
     just -f /tmp/build.justfile install-cloudflare-warp false && \
     just -f /tmp/build.justfile cleanup-dnf
 
-# --- OpenBao host agent & certssh SSH agent ---------------------------------
+# --- OpenBao host agent, firewalld-dbus-rest & certssh SSH agent ------------
 RUN --mount=type=bind,source=build/justfile,target=/tmp/build.justfile \
     --mount=type=bind,source=submodules/alma-bootc/rootfs/common,target=/tmp/alma-common \
     just -f /tmp/build.justfile install-openbao /tmp/alma-common && \
+    just -f /tmp/build.justfile install-firewalld-rest "${TARGETARCH}" && \
     just -f /tmp/build.justfile install-certssh "${TARGETARCH}" && \
     just -f /tmp/build.justfile cleanup-dnf
 
@@ -55,12 +56,17 @@ RUN --mount=type=bind,source=build/justfile,target=/tmp/build.justfile \
 # --- Final service enablement & bootc lint ----------------------------------
 RUN chmod 0755 /etc/certssh && \
     chmod 0644 /etc/certssh/config.yaml && \
-    systemctl enable tailscaled \
+    systemctl enable firewalld.service \
+        firewalld-dbus-rest.service \
+        tailscaled \
         openbao-container-trust.service \
         openbao-container-trust.path \
         openbao-host-identity.service \
         openbao-agent@host.service \
-        openbao-cert-install@host.path && \
+        openbao-cert-install@host.path \
+        openbao-agent@firewalld-rest.service \
+        openbao-cert-install@firewalld-rest.service \
+        openbao-cert-install@firewalld-rest.path && \
     systemctl --global enable certssh-agent.service && \
     bootc container lint
 
